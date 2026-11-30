@@ -1,5 +1,12 @@
 # shellcheck shell=sh
 # shellcheck disable=SC2034,SC2086
+
+# Originally written by https://github.com/beakthoven
+# Source: https://github.com/beakthoven/TrickyStoreOSS
+#
+# Minor changes by https://github.com/MeowDump
+# Full credit for the original implementation goes to beakthoven.
+
 DEBUG=false
 MODDIR=/data/adb/modules/integrity-box
 [ "$MODDIR" = "$0" ] && MODDIR=.
@@ -11,10 +18,6 @@ MAX_FAILURES=${TSOSS_SUPERVISOR_MAX_FAILURES:-20}
 STABILITY_SECONDS=${TSOSS_SUPERVISOR_STABILITY_SECONDS:-60}
 BACKOFF_MAX=${TSOSS_SUPERVISOR_BACKOFF_MAX:-30}
 LOCKDIR="$BOX/.service.lock"
-
-trickybox_log() {
-    printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" | tee -a "$BOX/trickybox.log"
-}
 
 # Wait for boot
 if [ -n "$RESETPROP_RS" ]; then
