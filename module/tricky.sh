@@ -26,6 +26,9 @@ else
     $PROP_WAIT sys.boot_completed 0
 fi
 
+# Waiting for Godot ;)
+wait_for_boot
+
 # Stop when other attestation modules are installed 
 detect_conflict || exit 1
 
