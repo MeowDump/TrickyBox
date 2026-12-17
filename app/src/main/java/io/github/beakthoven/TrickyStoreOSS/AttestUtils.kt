@@ -74,6 +74,9 @@ object AttestUtils {
     private const val KEYSTORE_SERVICE = "android.system.keystore2.IKeystoreService/default"
     private const val PROBE_ALIAS_PREFIX = "TrickyStoreOSS_probe_"
 
+    // keystore2 restarting mid-probe is not a TEE verdict; retry before caching it
+    private val TRANSIENT_FAILURES = setOf("DeadObjectException", "RemoteException")
+
     @Synchronized
     fun probe(): ProbeResult {
         cachedProbeResult?.let { return it }
@@ -82,8 +85,11 @@ object AttestUtils {
         while (attempt < PROBE_MAX_ATTEMPTS) {
             result = probeOnce()
             attempt++
-            if (result.status != ProbeStatus.UNAVAILABLE || attempt == PROBE_MAX_ATTEMPTS) break
-            Logger.w("Attestation probe unavailable; retrying ($attempt/$PROBE_MAX_ATTEMPTS)")
+            val retryable = result.status == ProbeStatus.UNAVAILABLE || result.failureCategory in TRANSIENT_FAILURES
+            if (!retryable || attempt == PROBE_MAX_ATTEMPTS) break
+            Logger.w(
+                "Attestation probe inconclusive (${result.failureCategory}); retrying ($attempt/$PROBE_MAX_ATTEMPTS)"
+            )
             try {
                 Thread.sleep(PROBE_RETRY_DELAY_MS)
             } catch (e: InterruptedException) {

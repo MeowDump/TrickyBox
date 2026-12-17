@@ -30,6 +30,7 @@ import io.github.beakthoven.TrickyStoreOSS.AndroidUtils
 import io.github.beakthoven.TrickyStoreOSS.CertificateGen
 import io.github.beakthoven.TrickyStoreOSS.CertificateHack
 import io.github.beakthoven.TrickyStoreOSS.CertificateUtils
+import io.github.beakthoven.TrickyStoreOSS.KeyBoxUtils
 import io.github.beakthoven.TrickyStoreOSS.PersistenceManager
 import io.github.beakthoven.TrickyStoreOSS.config.PkgConfig
 import io.github.beakthoven.TrickyStoreOSS.interceptors.InterceptorUtils.errorReply
@@ -63,10 +64,19 @@ class SecurityLevelInterceptor(private val original: IKeystoreSecurityLevel, pri
     companion object {
         private const val DEFAULT_KEYGEN_MS = 3.0
         private const val MAX_PLAUSIBLE_TIMESTAMP_MS = 4_102_444_800_000L
-        private val generateKeyTransaction = getTransactCode(IKeystoreSecurityLevel.Stub::class.java, "generateKey")
-        private val createOperationTransaction =
-            getTransactCode(IKeystoreSecurityLevel.Stub::class.java, "createOperation")
-        private val importKeyTransaction = getTransactCode(IKeystoreSecurityLevel.Stub::class.java, "importKey")
+        // If a future Android renames one of these core keystore2 methods, resolve to -1 and let
+        // interceptedCodes' existing `filter { it >= 0 }` drop it: the daemon then stops hooking
+        // that one method instead of throwing out of this initializer and crash-looping at startup.
+        private fun coreTransactCode(method: String): Int =
+            runCatching { getTransactCode(IKeystoreSecurityLevel.Stub::class.java, method) }
+                .getOrElse {
+                    Logger.e("keystore2 transaction '$method' could not be resolved; interception disabled for it", it)
+                    -1
+                }
+
+        private val generateKeyTransaction = coreTransactCode("generateKey")
+        private val createOperationTransaction = coreTransactCode("createOperation")
+        private val importKeyTransaction = coreTransactCode("importKey")
 
         private val secureRandom = SecureRandom()
 
@@ -370,7 +380,7 @@ class SecurityLevelInterceptor(private val original: IKeystoreSecurityLevel, pri
                 if (!hasSoftwareTarget && !hasLeafTarget) return Skip
                 if (!softwarePolicySupported(params)) {
                     Logger.i("Forwarding unsupported or incomplete authorization policy uid=$callingUid")
-                    return Skip
+                    return forwardKeygen(keyDescriptor.alias, startNanos)
                 }
                 val kgp = CertificateGen.KeyGenParameters(params)
                 val challenge = kgp.attestationChallenge
@@ -415,7 +425,16 @@ class SecurityLevelInterceptor(private val original: IKeystoreSecurityLevel, pri
                         return errorReply(KeymasterDefs.KM_ERROR_INVALID_ARGUMENT, "Designated key is not an ATTEST_KEY")
                     }
                 }
-                val forceForge = hasSoftwareTarget
+                // Leaf-hack targets get software attest keys too: a leaf re-signed with the keybox
+                // cannot match an attest key the real TEE holds. A designated key reaching this
+                // point is one of ours, which the real keystore does not know.
+                // Forging an attest key (or a key that one of our attest keys signs) needs a
+                // keybox to re-root the chain. Without one, leaf-hack cannot spoof anyway, so
+                // these fall through to the real TEE below rather than failing the request.
+                val forgeAttestChain =
+                    KeyBoxUtils.hasKeyboxes() &&
+                        (kgp.purpose.contains(KeyPurpose.ATTEST_KEY) || attestationKeyDescriptor != null)
+                val forceForge = hasSoftwareTarget || forgeAttestChain
                 when {
                     forceForge -> {
                         val isSymmetric = kgp.algorithm == Algorithm.AES || kgp.algorithm == Algorithm.HMAC
@@ -706,12 +725,13 @@ class SecurityLevelInterceptor(private val original: IKeystoreSecurityLevel, pri
         tee(Tag.ORIGIN, KeyParameterValue.origin(params.origin ?: 0))
         tee(Tag.OS_VERSION, KeyParameterValue.integer(AndroidUtils.osVersion))
 
-        if (AndroidUtils.patchLevel(callingUid) != AndroidUtils.DO_NOT_REPORT)
-            tee(Tag.OS_PATCHLEVEL, KeyParameterValue.integer(AndroidUtils.patchLevel(callingUid)))
-        if (AndroidUtils.vendorPatchLevelLong(callingUid) != AndroidUtils.DO_NOT_REPORT)
-            tee(Tag.VENDOR_PATCHLEVEL, KeyParameterValue.integer(AndroidUtils.vendorPatchLevelLong(callingUid)))
-        if (AndroidUtils.bootPatchLevelLong(callingUid) != AndroidUtils.DO_NOT_REPORT)
-            tee(Tag.BOOT_PATCHLEVEL, KeyParameterValue.integer(AndroidUtils.bootPatchLevelLong(callingUid)))
+        val osPatch = AndroidUtils.patchLevel(callingUid)
+        val vendorPatch = AndroidUtils.vendorPatchLevelLong(callingUid)
+        val bootPatch = AndroidUtils.bootPatchLevelLong(callingUid)
+        if (osPatch != AndroidUtils.DO_NOT_REPORT) tee(Tag.OS_PATCHLEVEL, KeyParameterValue.integer(osPatch))
+        if (vendorPatch != AndroidUtils.DO_NOT_REPORT)
+            tee(Tag.VENDOR_PATCHLEVEL, KeyParameterValue.integer(vendorPatch))
+        if (bootPatch != AndroidUtils.DO_NOT_REPORT) tee(Tag.BOOT_PATCHLEVEL, KeyParameterValue.integer(bootPatch))
 
         authorizations.add(auth(Tag.CREATION_DATETIME, KeyParameterValue.dateTime(createdAtMs), SecurityLevel.KEYSTORE))
         params.activeDateTime?.let { sw(Tag.ACTIVE_DATETIME, KeyParameterValue.dateTime(it)) }

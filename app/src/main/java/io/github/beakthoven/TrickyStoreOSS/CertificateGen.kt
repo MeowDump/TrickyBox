@@ -410,7 +410,7 @@ object CertificateGen {
         val attestationVersion = versions.attestation
         val keymasterVersion = versions.keymaster
         val key = AndroidUtils.bootKey
-        val hash = AndroidUtils.getBootHashFromProp()
+        val hash = AndroidUtils.bootHash()
         val rootOfTrust =
             DERSequence(arrayOf(DEROctetString(key), ASN1Boolean.TRUE, ASN1Enumerated(0), DEROctetString(hash)))
         val osVersion = ASN1Integer(AndroidUtils.osVersion.toLong())
@@ -451,14 +451,12 @@ object CertificateGen {
         teeTag(702, origin)
         teeTag(704, rootOfTrust)
         teeTag(705, osVersion)
-        if (AndroidUtils.patchLevel(uid) != AndroidUtils.DO_NOT_REPORT)
-            teeTag(706, ASN1Integer(AndroidUtils.patchLevel(uid).toLong()))
-        if (AndroidUtils.vendorPatchLevelLong(uid) != AndroidUtils.DO_NOT_REPORT) {
-            teeTag(718, ASN1Integer(AndroidUtils.vendorPatchLevelLong(uid).toLong()))
-        }
-        if (AndroidUtils.bootPatchLevelLong(uid) != AndroidUtils.DO_NOT_REPORT) {
-            teeTag(719, ASN1Integer(AndroidUtils.bootPatchLevelLong(uid).toLong()))
-        }
+        val osPatch = AndroidUtils.patchLevel(uid)
+        val vendorPatch = AndroidUtils.vendorPatchLevelLong(uid)
+        val bootPatch = AndroidUtils.bootPatchLevelLong(uid)
+        if (osPatch != AndroidUtils.DO_NOT_REPORT) teeTag(706, ASN1Integer(osPatch.toLong()))
+        if (vendorPatch != AndroidUtils.DO_NOT_REPORT) teeTag(718, ASN1Integer(vendorPatch.toLong()))
+        if (bootPatch != AndroidUtils.DO_NOT_REPORT) teeTag(719, ASN1Integer(bootPatch.toLong()))
         teeSet(4, params.blockMode)
         teeSet(6, params.padding)
         if (attestationVersion >= 100) teeSet(203, params.mgfDigest)
@@ -504,14 +502,20 @@ object CertificateGen {
     // persisted so the unique_id stays stable across reboots; ephemeral fallback if unwritable
     private val hbk: ByteArray by lazy {
         val file = File("/data/adb/tricky_store/hbk")
-        if (file.exists() && file.length() == 32L) {
-            file.readBytes()
-        } else {
-            val k = ByteArray(32).also { SecureRandom().nextBytes(it) }
-            file.parentFile?.mkdirs()
-            file.writeBytes(k)
-            k
-        }
+        runCatching {
+                if (file.exists() && file.length() == 32L) {
+                    file.readBytes()
+                } else {
+                    val k = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                    file.parentFile?.mkdirs()
+                    file.writeBytes(k)
+                    k
+                }
+            }
+            .getOrElse {
+                Logger.e("Failed to persist unique ID key, using ephemeral random", it)
+                ByteArray(32).also { k -> SecureRandom().nextBytes(k) }
+            }
     }
 
     // counter advances every ~30 days, so later keys get a different unique_id like real hardware

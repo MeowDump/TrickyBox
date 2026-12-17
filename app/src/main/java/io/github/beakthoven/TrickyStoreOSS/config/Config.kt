@@ -91,7 +91,7 @@ object PkgConfig {
                 Logger.e("failed to update keybox; previous snapshot retained")
             }
         }
-        raw.onFailure { Logger.e("failed to read keybox file") }
+        raw.onFailure { Logger.e("failed to read keybox file", it) }
     }
 
     private const val CONFIG_PATH = "/data/adb/tricky_store"
@@ -188,7 +188,7 @@ object PkgConfig {
         ConfigObserver.startWatching()
     }
 
-    private var iPm: IPackageManager? = null
+    @Volatile private var iPm: IPackageManager? = null
     private val packageManagerDeathRecipient =
         object : IBinder.DeathRecipient {
             override fun binderDied() {
@@ -197,6 +197,7 @@ object PkgConfig {
             }
         }
 
+    @Synchronized
     fun getPm(): IPackageManager? {
         if (iPm == null) {
             val binder = waitAndGetSystemService("package") ?: return null

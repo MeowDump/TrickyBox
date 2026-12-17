@@ -107,7 +107,9 @@ object CertificateHack {
         leafHolder.extensions.extensionOIDs.forEach { oid ->
             if (oid.id != ATTESTATION_OID.id) builder.addExtension(leafHolder.getExtension(oid))
         }
-        val leafDigest = leaf.sigAlgName.substringBefore("with", "SHA256")
+        val sigAlgName = leaf.sigAlgName
+        val withIndex = sigAlgName.indexOf("with", ignoreCase = true)
+        val leafDigest = if (withIndex > 0) sigAlgName.substring(0, withIndex) else "SHA256"
         val keyboxSignerAlgo =
             when (keybox.keyPair.private) {
                 is java.security.interfaces.ECPrivateKey -> "ECDSA"
@@ -190,7 +192,7 @@ object CertificateHack {
         }
 
         if (verifiedBootHash == null) {
-            verifiedBootHash = AndroidUtils.getBootHashFromProp()
+            verifiedBootHash = AndroidUtils.bootHash()
         }
 
         val rootOfTrustElements =

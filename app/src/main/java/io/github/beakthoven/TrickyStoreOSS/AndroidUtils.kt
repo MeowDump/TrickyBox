@@ -66,16 +66,22 @@ object AndroidUtils {
             }
     }
 
+    // Keeps attestation working when the vbmeta digest property could not be set.
+    @Volatile private var resolvedBootHash: ByteArray? = null
+
+    fun bootHash(): ByteArray? = getBootHashFromProp() ?: resolvedBootHash
+
     fun setupBootHash() {
-        getBootHashFromProp()?.also { Logger.d("Using boot hash from system property") }
-            ?: getBootHashFromAttestation()?.also {
-                Logger.d("Using boot hash from attestation")
-                setBootHashProp(it)
-            }
-            ?: randomBytes().also {
-                Logger.d("Generating random boot hash")
-                setBootHashProp(it)
-            }
+        resolvedBootHash =
+            getBootHashFromProp()?.also { Logger.d("Using boot hash from system property") }
+                ?: getBootHashFromAttestation()?.also {
+                    Logger.d("Using boot hash from attestation")
+                    setBootHashProp(it)
+                }
+                ?: randomBytes().also {
+                    Logger.d("Generating random boot hash")
+                    setBootHashProp(it)
+                }
     }
 
     @OptIn(ExperimentalStdlibApi::class)

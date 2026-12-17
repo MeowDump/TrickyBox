@@ -19,6 +19,7 @@ import io.github.beakthoven.TrickyStoreOSS.CertificateGen.KeyGenParameters
 import java.security.Key
 import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.security.Signature
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
@@ -502,7 +503,14 @@ private constructor(
                 val spec: java.security.spec.AlgorithmParameterSpec? =
                     when {
                         blockMode == KeymasterDefs.KM_MODE_GCM ->
-                            GCMParameterSpec(op.macLength ?: 128, op.nonce ?: ByteArray(12))
+                            GCMParameterSpec(
+                                op.macLength ?: 128,
+                                op.nonce
+                                    ?: ByteArray(12).also {
+                                        // KeyMint generates a fresh nonce when the caller supplies none
+                                        if (opMode == Cipher.ENCRYPT_MODE) SecureRandom().nextBytes(it)
+                                    },
+                            )
                         padding == KeymasterDefs.KM_PAD_RSA_OAEP ->
                             OAEPParameterSpec(
                                 operationDigestName(digest).replace("SHA", "SHA-"),
